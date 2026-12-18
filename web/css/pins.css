@@ -1,0 +1,26 @@
+/* PINS stylesheet: fixed-width, table-heavy, 1024x768 friendly, no CSS3 requirements. */
+body { font-family: Verdana, Arial, sans-serif; font-size: 12px; margin: 0; background: #eef1f5; color: #222; }
+#banner { background: #8a1c1c; color: #fff; padding: 4px 10px; font-weight: bold; }
+#topbar { background: #1f3a5f; color: #fff; padding: 6px 10px; text-align: right; }
+#topbar a { color: #ffd; margin-left: 14px; }
+#busy { margin-left: 14px; color: #fc6; }
+#nav { margin: 0; padding: 0; list-style: none; background: #dfe5ee; overflow: hidden; }
+#nav li { float: left; }
+#nav a { display: block; padding: 8px 14px; color: #1f3a5f; text-decoration: none; }
+#nav a.current { background: #fff; font-weight: bold; }
+#content { padding: 10px 14px; max-width: 1000px; }
+.card { background: #fff; border: 1px solid #aab; width: 320px; margin: 40px auto; padding: 16px; }
+.card label { display: block; margin: 8px 0; }
+.card input { display: block; width: 280px; }
+table { border-collapse: collapse; background: #fff; margin: 6px 0 12px 0; }
+th, td { border: 1px solid #c4cad4; padding: 3px 7px; text-align: left; }
+th { background: #dfe5ee; }
+td.num { text-align: right; }
+fieldset { margin: 10px 0; border: 1px solid #aab; background: #f8f9fb; }
+.msg { min-height: 16px; color: #0a5c24; }
+.msg.error, .error { color: #a00; font-weight: bold; }
+.empty { color: #666; font-style: italic; }
+.kpis { list-style: none; padding: 0; overflow: hidden; }
+.kpis li { float: left; background: #fff; border: 1px solid #c4cad4; padding: 10px 16px; margin-right: 8px; }
+.kpis b { font-size: 20px; display: block; }
+button[disabled] { opacity: .5; }

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>PINS - Property Insurance (synthetic training system, Backbone edition)</title>
+<link rel="stylesheet" type="text/css" href="css/pins.css">
+</head>
+<body>
+<div id="banner">PINS demo &mdash; synthetic training data only. Not for production use.</div>
+
+<div id="loginView">
+  <form class="card">
+    <h2>Sign in</h2>
+    <label>User name <input type="text" id="loginUser" autocomplete="off"></label>
+    <label>Password <input type="password" id="loginPass"></label>
+    <button type="submit" id="loginBtn">Sign in</button>
+    <p class="msg error" id="loginMsg"></p>
+  </form>
+</div>
+
+<div id="appView" style="display:none">
+  <div id="topbar"><span id="who"></span><span id="busy" style="display:none">working&hellip;</span><a href="#" id="logoutLink">Sign out</a></div>
+  <ul id="nav"></ul>
+  <div id="content"></div>
+</div>
+
+<!-- ============================ Underscore templates (text is escaped; raw interpolation only for numbers and money) -->
+<script type="text/template" id="tpl-dashboard">
+  <h2>Dashboard</h2><p class="msg"></p>
+  <ul class="kpis">
+    <li><b><%= k.customers %></b> customers</li><li><b><%= k.activePolicies %></b> active policies</li><li><b><%= k.referrals %></b> referrals</li>
+    <li><b><%= k.openClaims %></b> open claims</li><li><b><%= k.overdueInvoices %></b> overdue invoices</li><li><b><%= k.openTasks %></b> open tasks</li>
+  </ul>
+  <h3>Notifications</h3>
+  <% if (notifications.length === 0) { %><p class="empty">No notifications.</p><% } %>
+  <ul><% _.each(notifications, function (n) { %><li><%- n.message %> <% if (n.read_flag === 'N') { %><a href="#" class="markread" data-id="<%= n.notif_id %>">mark read</a><% } %></li><% }); %></ul>
+  <h3>Open tasks</h3>
+  <% if (tasks.length === 0) { %><p class="empty">No open tasks.</p><% } else { %>
+  <table><thead><tr><th>Task</th><th>Due</th><th></th></tr></thead><tbody>
+  <% _.each(tasks, function (t) { %><tr data-id="<%= t.task_id %>"><td><%- t.title %></td><td><%- t.due_date %></td><td><button class="done">Done</button></td></tr><% }); %>
+  </tbody></table><% } %>
+</script>
+
+<script type="text/template" id="tpl-customers">
+  <h2>Customers and properties</h2>
+  <form id="custSearchForm"><input type="text" id="custSearch" placeholder="name or reference"> <button type="submit">Search</button></form>
+  <p class="msg"></p>
+  <div id="custList"></div><div id="custDetail"></div>
+  <% if (can('CUSTOMER_WRITE')) { %><fieldset><legend>New customer</legend>
+    <input type="text" id="newCustName" placeholder="full name"> <input type="text" id="newCustEmail" placeholder="e-mail"> <input type="text" id="newCustPhone" placeholder="phone"> <input type="text" id="newCustDob" placeholder="DOB yyyy-mm-dd">
+    <button id="createCustomer">Create</button></fieldset><% } %>
+</script>
+<script type="text/template" id="tpl-customer-rows">
+  <% if (rows.length === 0) { %><p class="empty">No customers match.</p><% } else { %>
+  <table><thead><tr><th>Ref</th><th>Name</th><th>E-mail</th><th></th></tr></thead><tbody>
+  <% _.each(rows, function (c) { %><tr data-id="<%= c.customer_id %>"><td><%- c.customer_ref %></td><td><%- c.full_name %></td><td><%- c.email %></td><td><a href="#" class="open">open</a></td></tr><% }); %>
+  </tbody></table><% } %>
+</script>
+<script type="text/template" id="tpl-customer-detail">
+  <h3 id="custTitle"><%- c.full_name %> (<%- c.customer_ref %>)</h3>
+  <p>E-mail <input type="text" id="editEmail" value="<%- c.email || '' %>"> Phone <input type="text" id="editPhone" value="<%- c.phone || '' %>">
+    <% if (can('CUSTOMER_WRITE')) { %><button id="saveContact">Save contact</button><% } %></p>
+  <h4>Properties</h4>
+  <table><thead><tr><th>Address</th><th>Region</th><th>Built</th><th>Construction</th><th>Replacement</th><th>Flood</th><th></th></tr></thead><tbody>
+  <% _.each(c.properties, function (p) { %><tr data-id="<%= p.property_id %>"><td><%- p.address_line %>, <%- p.city %></td><td><%- p.region_code %></td><td><%= p.year_built %></td><td><%- p.construction %></td><td class="num"><%= money(p.replacement_value) %></td><td><%- p.flood_zone %></td>
+    <td><% if (can('POLICY_QUOTE')) { %><a href="#" class="quote">quote</a><% } %></td></tr><% }); %></tbody></table>
+  <h4>Policies</h4>
+  <ul><% _.each(c.policies, function (p) { %><li data-id="<%= p.policy_id %>"><a href="#" class="polopen"><%- p.policy_no %> <%- p.status %></a></li><% }); %></ul>
+  <% if (can('CUSTOMER_WRITE')) { %><fieldset><legend>Add property</legend>
+    <input type="text" id="propAddress" placeholder="address"> <input type="text" id="propCity" placeholder="city"> <input type="text" id="propRegion" size="4" placeholder="region">
+    <input type="text" id="propYear" size="5" placeholder="year"> <select id="propConstruction"><option>BRICK</option><option>WOOD</option><option>CONCRETE</option><option>STEEL</option></select>
+    <input type="text" id="propValue" size="10" placeholder="replacement 0.00"> <label><input type="checkbox" id="propFlood"> flood zone</label> <button id="addProp">Add</button></fieldset><% } %>
+</script>
+
+<script type="text/template" id="tpl-policies">
+  <h2>Policies and underwriting</h2>
+  <form id="polSearchForm">Status <select id="polStatus"><option value="">Any</option><% _.each(statuses, function (s) { %><option><%- s %></option><% }); %></select>
+    <input type="text" id="polText" placeholder="policy no or name"> <button type="submit">Search</button></form>
+  <p class="msg"></p>
+  <div id="polList"></div>
+  <% if (can('POLICY_QUOTE')) { %><fieldset><legend>Quote</legend>
+    Property id <input type="text" size="8" id="quotePropId"> Sum insured <input type="text" size="10" id="quoteSi"> Deductible <input type="text" size="8" id="quoteDed" value="0.00">
+    Effective <input type="text" size="10" id="quoteEff"> <button id="quoteBtn">Get quote</button></fieldset><% } %>
+  <div id="polDetail"></div>
+</script>
+<script type="text/template" id="tpl-policy-rows">
+  <% if (rows.length === 0) { %><p class="empty">No policies match.</p><% } else { %>
+  <table><thead><tr><th>Policy</th><th>Customer</th><th>Status</th><th>Sum insured</th><th>Premium</th><th>Expiry</th><th></th></tr></thead><tbody>
+  <% _.each(rows, function (p) { %><tr data-id="<%= p.policy_id %>"><td><%- p.policy_no %></td><td><%- p.customer %></td><td><%- p.status %></td><td class="num"><%= money(p.sum_insured) %></td><td class="num"><%= money(p.premium) %></td><td><%- p.expiry_date %></td><td><a href="#" class="open">open</a></td></tr><% }); %>
+  </tbody></table><% } %>
+</script>
+<script type="text/template" id="tpl-policy-detail">
+  <h3 id="polTitle"><%- p.policy_no %> - <%- p.status %></h3>
+  <p>Sum insured <b><%= money(p.sum_insured) %></b>, deductible <b><%= money(p.deductible) %></b>, premium <b><%= money(p.premium) %></b>, <%- p.effective_date %> to <%- p.expiry_date %></p>
+  <p>
+    <% if (p.status === 'QUOTE' && can('POLICY_BIND')) { %><button id="bindBtn">Bind</button><% } %>
+    <% if (p.status === 'BOUND' && can('POLICY_BIND')) { %><button id="activateBtn">Activate</button><% } %>
+    <% if (p.status === 'REFERRED' && can('UW_DECIDE')) { %><button id="approveBtn">Approve referral</button> <button id="declineBtn">Decline referral</button><% } %>
+    <% if (_.indexOf(['ACTIVE','BOUND','QUOTE','REFERRED'], p.status) >= 0 && can('POLICY_ADMIN')) { %><button id="cancelBtn">Cancel</button><% } %>
+    <% if (p.status === 'CANCELLED' && can('POLICY_ADMIN')) { %><button id="reinstateBtn">Reinstate</button><% } %>
+    <% if ((p.status === 'ACTIVE' || p.status === 'EXPIRED') && can('POLICY_QUOTE')) { %><button id="renewBtn">Renew</button><% } %>
+  </p>
+  <p>Reason / note <input type="text" size="40" id="polReason"> <% if (p.status === 'ACTIVE' && can('POLICY_ADMIN')) { %>New sum insured <input type="text" size="10" id="newSi"> <button id="endorseBtn">Endorse</button><% } %></p>
+  <h4>History</h4><ul><% _.each(p.events, function (e) { %><li><%- e.event_at %> <b><%- e.event_type %></b> <%- e.detail %></li><% }); %></ul>
+  <h4>Documents</h4><ul><% _.each(p.documents, function (d) { %><li><a href="<%- url('/download', { doc: d.doc_id }) %>"><%- d.file_name %> (<%= d.size %> bytes)</a></li><% }); %></ul>
+  <% if (can('POLICY_QUOTE')) { %><p><input type="file" id="docFile"> <button id="uploadBtn">Upload (text or PDF, max 1 MB)</button></p>
+  <h4>Letters</h4><ul><% _.each(p.letters, function (l) { %><li><%- l.template_code %>: <%- l.rendered %></li><% }); %></ul>
+  <p><select id="letterTpl"><option>WELCOME</option><option>RENEWAL</option><option>CANCEL</option></select> <button id="letterBtn">Generate letter</button></p><% } %>
+  <% if (can('UW_ADMIN')) { %><p>Reinsurance treaty <select id="treatySel"><% _.each(treaties, function (t) { %><option value="<%= t.treaty_id %>"><%- t.name %></option><% }); %></select> <button id="cedeBtn">Cede</button></p><% } %>
+</script>
+
+<script type="text/template" id="tpl-claims">
+  <h2>Claims and recoveries</h2>
+  <form id="claimSearchForm">Status <select id="claimStatus"><option value="">Any</option><% _.each(statuses, function (s) { %><option><%- s %></option><% }); %></select>
+    <label><input type="checkbox" id="claimFraud"> fraud flagged</label> <button type="submit">Search</button></form>
+  <p class="msg"></p>
+  <div id="claimList"></div>
+  <fieldset><legend>First notice of loss</legend>Policy id <input type="text" size="8" id="fnolPolicy"> Loss date <input type="text" size="10" id="fnolDate"> <input type="text" size="40" id="fnolDesc" placeholder="description"> <button id="fnolBtn">Register claim</button></fieldset>
+  <div id="claimDetail"></div>
+  <h3>Recoveries</h3><div id="recList"></div>
+</script>
+<script type="text/template" id="tpl-claim-rows">
+  <% if (rows.length === 0) { %><p class="empty">No claims match.</p><% } else { %>
+  <table><thead><tr><th>Claim</th><th>Policy</th><th>Status</th><th>Reserve</th><th>Paid</th><th>Fraud</th><th></th></tr></thead><tbody>
+  <% _.each(rows, function (c) { %><tr data-id="<%= c.claim_id %>"><td><%- c.claim_no %></td><td><%= c.policy_id %></td><td><%- c.status %></td><td class="num"><%= money(c.reserve_amt) %></td><td class="num"><%= money(c.paid_amt) %></td><td><%- c.fraud_flag %></td><td><a href="#" class="open">open</a></td></tr><% }); %>
+  </tbody></table><% } %>
+</script>
+<script type="text/template" id="tpl-claim-detail">
+  <h3 id="claimTitle"><%- c.claim_no %> - <%- c.status %></h3><p><%- c.description %></p>
+  <p>Amount <input type="text" size="10" id="claimAmount"> <button id="reserveBtn">Set reserve</button> <button id="payBtn">Pay</button>
+    Adjuster id <input type="text" size="6" id="adjId"> <button id="assignBtn">Assign</button></p>
+  <p><button id="settleBtn">Settle</button> <button id="denyBtn">Deny</button> <button id="closeBtn">Close</button> <button id="fraudBtn">Toggle fraud flag</button></p>
+  <p>Recovery <select id="recKind"><option>SUBROGATION</option><option>SALVAGE</option></select> expected <input type="text" size="10" id="recExpected"> <button id="recBtn">Open recovery</button></p>
+</script>
+<script type="text/template" id="tpl-recovery-rows">
+  <table><thead><tr><th>Claim</th><th>Kind</th><th>Expected</th><th>Received</th><th>Status</th><th>Receive</th></tr></thead><tbody>
+  <% _.each(rows, function (r) { %><tr data-id="<%= r.recovery_id %>"><td><%= r.claim_id %></td><td><%- r.kind %></td><td class="num"><%= money(r.expected) %></td><td class="num"><%= money(r.received) %></td><td><%- r.status %></td>
+    <td><input type="text" size="8" class="incoming"> <button class="receive">Receive</button></td></tr><% }); %></tbody></table>
+</script>
+
+<script type="text/template" id="tpl-billing">
+  <h2>Billing, refunds and commissions</h2>
+  <form id="invSearchForm">Status <select id="invStatus"><option value="">Any</option><option>OPEN</option><option>PAID</option><option>OVERDUE</option></select> <button type="submit">Search</button></form>
+  <p class="msg"></p>
+  <div id="invList"></div>
+  <h3>Refunds</h3><div id="refundList"></div>
+  <h3>Commissions <button id="accrueBtn">Accrue for active policies</button></h3><div id="commList"></div>
+  <% if (can('LEDGER_VIEW')) { %><h3>Ledger trial balance</h3><p id="ledgerState"></p><div id="ledgerList"></div><% } %>
+</script>
+<script type="text/template" id="tpl-invoice-rows">
+  <% if (rows.length === 0) { %><p class="empty">No invoices match.</p><% } else { %>
+  <table><thead><tr><th>Invoice</th><th>Policy</th><th>Due</th><th>Paid</th><th>Due date</th><th>Status</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
+  <% _.each(rows, function (i) { %><tr data-id="<%= i.invoice_id %>"><td><%= i.invoice_id %></td><td><%= i.policy_id %></td><td class="num"><%= money(i.amount_due) %></td><td class="num"><%= money(i.amount_paid) %></td><td><%- i.due_date %></td><td><%- i.status %></td>
+    <td><input type="text" size="9" class="entry"></td><td><button class="pay">Pay</button> <button class="refund">Request refund</button> <button class="plan">3-pay plan</button></td></tr><% }); %>
+  </tbody></table><% } %>
+</script>
+<script type="text/template" id="tpl-refund-rows">
+  <table><thead><tr><th>Refund</th><th>Invoice</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>
+  <% _.each(rows, function (r) { %><tr data-id="<%= r.refund_id %>"><td><%= r.refund_id %></td><td><%= r.invoice_id %></td><td class="num"><%= money(r.amount) %></td><td><%- r.status %></td>
+    <td><% if (r.status === 'REQUESTED' && can('REFUND_APPROVE')) { %><button class="approve">Approve</button> <button class="reject">Reject</button><% } %></td></tr><% }); %></tbody></table>
+</script>
+<script type="text/template" id="tpl-commission-rows">
+  <table><thead><tr><th>Policy</th><th>Agent</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>
+  <% _.each(rows, function (c) { %><tr data-id="<%= c.commission_id %>"><td><%= c.policy_id %></td><td><%= c.agent_id %></td><td class="num"><%= money(c.amount) %></td><td><%- c.status %></td>
+    <td><% if (c.status === 'ACCRUED') { %><button class="commpay">Mark paid</button><% } %></td></tr><% }); %></tbody></table>
+</script>
+<script type="text/template" id="tpl-ledger-rows">
+  <table><thead><tr><th>Account</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody>
+  <% _.each(accounts, function (a) { %><tr><td><%- a.account %></td><td class="num"><%= money(a.debit) %></td><td class="num"><%= money(a.credit) %></td><td class="num"><%= money(a.balance) %></td></tr><% }); %></tbody></table>
+</script>
+
+<script type="text/template" id="tpl-admin">
+  <h2>Administration, jobs, audit and reports</h2><p class="msg"></p>
+  <% if (can('ADMIN')) { %><h3>Users</h3><div id="userList"></div>
+    <p>New user <input type="text" size="12" id="newUser"> <select id="newRole"><% _.each(roles, function (r) { %><option><%- r %></option><% }); %></select> <button id="createUser">Create</button></p>
+    <h3>Configuration</h3><div id="cfgList"></div><% } %>
+  <% if (can('UW_ADMIN')) { %><h3>Moratoria</h3><div id="morList"></div>
+    <p><input type="text" size="4" id="morRegion" placeholder="region"> <input type="text" size="10" id="morStart" placeholder="from"> <input type="text" size="10" id="morEnd" placeholder="to"> <input type="text" id="morReason" placeholder="reason"> <button id="addMor">Add</button></p><% } %>
+  <% if (can('JOB_RUN')) { %><h3>Batch jobs</h3><p><% _.each(jobs, function (j) { %><button class="job" data-job="<%- j %>"><%- j %></button> <% }); %></p><div id="jobList"></div><% } %>
+  <% if (can('AUDIT_VIEW')) { %><h3>Audit</h3><p>Entity <input type="text" size="12" id="auditEntity"> Outcome <select id="auditOutcome"><option value="">Any</option><option>OK</option><option>DENIED</option><option>REJECTED</option></select> <button id="auditBtn">Search</button></p><div id="auditList"></div><% } %>
+  <% if (can('REPORT')) { %><h3>Reports (CSV)</h3><p><select id="repName"><option>POLICIES</option><option>CLAIMS</option><option>BILLING</option><option>JOBS</option></select> <input type="text" size="10" id="repStatus" placeholder="status filter"> <a id="reportLink" target="_blank" href="#">Download CSV</a></p><% } %>
+  <h3>My password</h3><p>Current <input type="password" id="oldPw"> New <input type="password" id="newPw"> <button id="changePw">Change</button></p>
+</script>
+<script type="text/template" id="tpl-user-rows">
+  <table><thead><tr><th>User</th><th>Role</th><th>Active</th><th></th></tr></thead><tbody>
+  <% _.each(rows, function (u) { %><tr data-id="<%= u.user_id %>" data-active="<%- u.active_flag %>"><td><%- u.username %></td><td><%- u.role_code %></td><td><%- u.active_flag %></td><td><a href="#" class="toggle">toggle active</a></td></tr><% }); %></tbody></table>
+</script>
+<script type="text/template" id="tpl-config-rows">
+  <table><tbody><% _.each(rows, function (c) { %><tr data-key="<%- c.cfg_key %>"><td><%- c.cfg_key %></td><td><input type="text" class="cfgval" value="<%- c.cfg_value %>"></td><td><button class="cfgsave">Save</button></td></tr><% }); %></tbody></table>
+</script>
+<script type="text/template" id="tpl-moratorium-rows">
+  <ul><% _.each(rows, function (m) { %><li><%- m.region_code %> <%- m.start_date %> to <%- m.end_date %> - <%- m.reason %></li><% }); %></ul>
+</script>
+<script type="text/template" id="tpl-job-rows">
+  <table><thead><tr><th>Job</th><th>Started</th><th>Status</th><th>Rows</th><th>Message</th></tr></thead><tbody>
+  <% _.each(rows, function (j) { %><tr><td><%- j.job_name %></td><td><%- j.started_at %></td><td><%- j.status %></td><td><%= j.rows_affected %></td><td><%- j.message %></td></tr><% }); %></tbody></table>
+</script>
+<script type="text/template" id="tpl-audit-rows">
+  <table><thead><tr><th>At</th><th>Entity</th><th>Id</th><th>Action</th><th>Outcome</th><th>Detail</th></tr></thead><tbody>
+  <% _.each(rows, function (a) { %><tr><td><%- a.at_ts %></td><td><%- a.entity %></td><td><%- a.entity_id %></td><td><%- a.action %></td><td><%- a.outcome %></td><td><%- a.detail %></td></tr><% }); %></tbody></table>
+</script>
+
+<script type="text/javascript" src="js/lib/jquery-1.8.3.js"></script>
+<script type="text/javascript" src="js/lib/underscore-1.3.3.js"></script>
+<script type="text/javascript" src="js/lib/backbone-0.9.2.js"></script>
+<script type="text/javascript" src="js/core.js"></script>
+<script type="text/javascript" src="js/models/models.js"></script>
+<script type="text/javascript" src="js/views/customers.js"></script>
+<script type="text/javascript" src="js/views/policies.js"></script>
+<script type="text/javascript" src="js/views/claims.js"></script>
+<script type="text/javascript" src="js/views/billing.js"></script>
+<script type="text/javascript" src="js/views/admin.js"></script>
+<script type="text/javascript" src="js/views/shell.js"></script>
+</body>
+</html>
